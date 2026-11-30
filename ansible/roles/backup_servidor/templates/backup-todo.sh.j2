@@ -1,0 +1,11 @@
+#!/bin/bash
+# Generado por Ansible: lanza todas las copias y la limpieza
+exec 9>/var/lock/backup-todo.lock
+flock -n 9 || { echo "$(date "+%F %T") Todo omitido: ya hay una copia en curso" >> "{{ backup_log }}"; exit 1; }
+
+rc=0
+/usr/local/bin/backup-bd || rc=1
+/usr/local/bin/backup-nas || rc=1
+/usr/local/bin/backup-limpiar || rc=1
+
+exit $rc

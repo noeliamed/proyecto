@@ -47,3 +47,36 @@
     fstype: nfs
     opts: ro,_netdev,nofail
     state: mounted
+
+- name: Script de copia de los ficheros del NAS
+  ansible.builtin.template:
+    src: backup-nas.sh.j2
+    dest: /usr/local/bin/backup-nas
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Script de limpieza de copias antiguas
+  ansible.builtin.template:
+    src: backup-limpiar.sh.j2
+    dest: /usr/local/bin/backup-limpiar
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Script que lanza todas las copias
+  ansible.builtin.template:
+    src: backup-todo.sh.j2
+    dest: /usr/local/bin/backup-todo
+    owner: root
+    group: root
+    mode: "0750"
+
+- name: Programar las copias con cron
+  ansible.builtin.cron:
+    name: "copias de seguridad"
+    user: root
+    cron_file: backup
+    minute: "{{ backup_cron_minuto }}"
+    hour: "{{ backup_cron_hora }}"
+    job: "/usr/local/bin/backup-todo >> {{ backup_log }} 2>&1"

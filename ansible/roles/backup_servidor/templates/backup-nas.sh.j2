@@ -1,0 +1,20 @@
+#!/bin/bash
+# Generado por Ansible: copia de los ficheros del NAS
+set -euo pipefail
+
+FECHA=$(date +%Y-%m-%d_%H%M%S)
+ORIGEN="{{ backup_nas_montaje }}"
+DESTINO="{{ backup_raiz }}/nas"
+FICHERO="$DESTINO/ficheros_$FECHA.tar.gz"
+TMP="$FICHERO.tmp"
+LOG="{{ backup_log }}"
+
+trap 'echo "$(date "+%F %T") NAS FALLO" >> "$LOG"; rm -f "$TMP"' ERR
+
+mountpoint -q "$ORIGEN"
+
+tar --numeric-owner -czf "$TMP" -C "$ORIGEN" .
+gzip -t "$TMP"
+mv "$TMP" "$FICHERO"
+
+echo "$(date "+%F %T") NAS OK $(basename "$FICHERO") $(stat -c %s "$FICHERO") bytes" >> "$LOG"

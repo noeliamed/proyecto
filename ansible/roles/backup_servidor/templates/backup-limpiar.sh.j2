@@ -1,0 +1,20 @@
+#!/bin/bash
+# Generado por Ansible: borra copias con más de {{ backup_retencion_dias }} días
+set -euo pipefail
+
+LOG="{{ backup_log }}"
+DIAS={{ backup_retencion_dias }}
+
+limpiar() {
+  local carpeta="$1" patron="$2" tipo="$3" f
+
+  (ls -1t "$carpeta"/$patron 2>/dev/null || true) | tail -n +2 | while read -r f; do
+    if [ -n "$(find "$f" -mtime +"$DIAS" -print)" ]; then
+      rm -f -- "$f"
+      echo "$(date "+%F %T") LIMPIEZA $tipo borrada $(basename "$f")" >> "$LOG"
+    fi
+  done
+}
+
+limpiar "{{ backup_raiz }}/bd" "*.sql.gz" BD
+limpiar "{{ backup_raiz }}/nas" "*.tar.gz" NAS
