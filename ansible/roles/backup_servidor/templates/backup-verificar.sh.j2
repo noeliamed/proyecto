@@ -1,0 +1,53 @@
+#!/bin/bash
+# Generado por Ansible: restaura la última copia y comprueba que sus datos son correctos
+set -uo pipefail
+
+LOG="{{ backup_log }}"
+TEMPDB="verificacion_tmp"
+WORK=$(mktemp -d)
+rc=0
+
+trap 'mariadb -e "DROP DATABASE IF EXISTS $TEMPDB" 2>/dev/null; rm -rf "$WORK"' EXIT
+
+registrar() { echo "$(date "+%F %T") $1" >> "$LOG"; }
+
+# Base de datos 
+ULTIMA_BD=$(ls -1t {{ backup_raiz }}/bd/*.sql.gz 2>/dev/null | head -1 || true)
+
+if [ -z "$ULTIMA_BD" ] || [ ! -f "$ULTIMA_BD.filas" ]; then
+  registrar "VERIFICACION BD FALLO no hay copia o falta su anotación"
+  rc=1
+else
+  ESPERADAS=$(cat "$ULTIMA_BD.filas")
+  if mariadb -e "DROP DATABASE IF EXISTS $TEMPDB; CREATE DATABASE $TEMPDB" \
+     && zcat "$ULTIMA_BD" | mariadb "$TEMPDB" \
+     && OBTENIDAS=$(mariadb -N -B "$TEMPDB" -e "SELECT COUNT(*) FROM {{ db_tabla }}") \
+     && [ "$OBTENIDAS" = "$ESPERADAS" ]; then
+    registrar "VERIFICACION BD OK $(basename "$ULTIMA_BD") $OBTENIDAS filas restauradas"
+  else
+    registrar "VERIFICACION BD FALLO $(basename "$ULTIMA_BD") esperadas=$ESPERADAS obtenidas=${OBTENIDAS:-error}"
+    rc=1
+  fi
+fi
+
+#  Ficheros del NAS
+ULTIMA_NAS=$(ls -1t {{ backup_raiz }}/nas/*.tar.gz 2>/dev/null | head -1 || true)
+
+if [ -z "$ULTIMA_NAS" ] || [ ! -f "$ULTIMA_NAS.sha256" ]; then
+  registrar "VERIFICACION NAS FALLO no hay copia o falta su anotación"
+  rc=1
+else
+  mkdir "$WORK/nas"
+  ESPERADOS=$(wc -l < "$ULTIMA_NAS.sha256")
+  if tar --numeric-owner -xzf "$ULTIMA_NAS" -C "$WORK/nas" \
+     && OBTENIDOS=$(find "$WORK/nas" -type f | wc -l) \
+     && [ "$OBTENIDOS" = "$ESPERADOS" ] \
+     && { [ ! -s "$ULTIMA_NAS.sha256" ] || (cd "$WORK/nas" && sha256sum --quiet -c "$ULTIMA_NAS.sha256"); }; then
+    registrar "VERIFICACION NAS OK $(basename "$ULTIMA_NAS") $OBTENIDOS ficheros verificados"
+  else
+    registrar "VERIFICACION NAS FALLO $(basename "$ULTIMA_NAS") recuento o huellas no coinciden (esperados=$ESPERADOS obtenidos=${OBTENIDOS:-error})"
+    rc=1
+  fi
+fi
+
+exit $rc

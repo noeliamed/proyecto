@@ -1,0 +1,22 @@
+#!/bin/bash
+# Generado por Ansible: copia de la base de datos {{ db_name }}
+set -euo pipefail
+
+FECHA=$(date +%Y-%m-%d_%H%M%S)
+DESTINO="{{ backup_raiz }}/bd"
+FICHERO="$DESTINO/{{ db_name }}_$FECHA.sql.gz"
+TMP="$FICHERO.tmp"
+LOG="{{ backup_log }}"
+
+trap 'echo "$(date "+%F %T") BD FALLO" >> "$LOG"; rm -f "$TMP"' ERR
+
+mariadb-dump --defaults-extra-file=/etc/backup/bd.cnf \
+  --single-transaction {{ db_name }} | gzip > "$TMP"
+
+gzip -t "$TMP"
+mv "$TMP" "$FICHERO"
+
+mariadb --defaults-extra-file=/etc/backup/bd.cnf -N -B {{ db_name }} \
+  -e "SELECT COUNT(*) FROM {{ db_tabla }}" > "$FICHERO.filas"
+
+echo "$(date "+%F %T") BD OK $(basename "$FICHERO") $(stat -c %s "$FICHERO") bytes, $(cat "$FICHERO.filas") filas" >> "$LOG"

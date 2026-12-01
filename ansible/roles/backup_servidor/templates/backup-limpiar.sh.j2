@@ -10,7 +10,7 @@ limpiar() {
 
   (ls -1t "$carpeta"/$patron 2>/dev/null || true) | tail -n +2 | while read -r f; do
     if [ -n "$(find "$f" -mtime +"$DIAS" -print)" ]; then
-      rm -f -- "$f"
+      rm -f -- "$f" "$f.filas" "$f.sha256"
       echo "$(date "+%F %T") LIMPIEZA $tipo borrada $(basename "$f")" >> "$LOG"
     fi
   done

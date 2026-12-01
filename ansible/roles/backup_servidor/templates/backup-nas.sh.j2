@@ -9,12 +9,15 @@ FICHERO="$DESTINO/ficheros_$FECHA.tar.gz"
 TMP="$FICHERO.tmp"
 LOG="{{ backup_log }}"
 
-trap 'echo "$(date "+%F %T") NAS FALLO" >> "$LOG"; rm -f "$TMP"' ERR
+trap 'echo "$(date "+%F %T") NAS FALLO" >> "$LOG"; rm -f "$TMP" "$TMP.sha256"' ERR
 
 mountpoint -q "$ORIGEN"
+
+(cd "$ORIGEN" && find . -type f -print0 | sort -z | xargs -0 -r sha256sum) > "$TMP.sha256"
 
 tar --numeric-owner -czf "$TMP" -C "$ORIGEN" .
 gzip -t "$TMP"
 mv "$TMP" "$FICHERO"
+mv "$TMP.sha256" "$FICHERO.sha256"
 
-echo "$(date "+%F %T") NAS OK $(basename "$FICHERO") $(stat -c %s "$FICHERO") bytes" >> "$LOG"
+echo "$(date "+%F %T") NAS OK $(basename "$FICHERO") $(stat -c %s "$FICHERO") bytes, $(wc -l < "$FICHERO.sha256") ficheros" >> "$LOG"
