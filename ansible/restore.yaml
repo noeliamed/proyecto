@@ -1,0 +1,152 @@
+# Uso: ansible-playbook restore.yaml -e confirmar=si
+#      ansible-playbook restore.yaml -e confirmar=si -e restaurar_fecha=2026-12-01_0800
+
+- name: Elegir y descargar las copias
+  hosts: servidores_backup
+  become: true
+  gather_facts: false
+  vars:
+    restaurar_fecha: ultima
+    restaura_tmp: /tmp/restauracion
+  tasks:
+    - name: Exigir confirmación explícita (restaurar sobrescribe datos)
+      ansible.builtin.assert:
+        that: confirmar | default('no') == 'si'
+        fail_msg: "Esto SOBRESCRIBE los datos actuales. Repite con -e confirmar=si"
+
+    - name: Buscar copias de la base de datos
+      ansible.builtin.find:
+        paths: "{{ backup_raiz }}/bd"
+        patterns: "{{ '*.sql.gz' if restaurar_fecha == 'ultima' else '*' ~ restaurar_fecha ~ '*.sql.gz' }}"
+      register: copias_bd
+
+    - name: Buscar copias de los ficheros
+      ansible.builtin.find:
+        paths: "{{ backup_raiz }}/nas"
+        patterns: "{{ '*.tar.gz' if restaurar_fecha == 'ultima' else '*' ~ restaurar_fecha ~ '*.tar.gz' }}"
+      register: copias_nas
+
+    - name: Comprobar que hay copias que restaurar
+      ansible.builtin.assert:
+        that:
+          - copias_bd.files | length > 0
+          - copias_nas.files | length > 0
+        fail_msg: "No hay copias para esa selección"
+
+    - name: Elegir las copias (la más reciente de las encontradas)
+      ansible.builtin.set_fact:
+        bd_copia: "{{ (copias_bd.files | sort(attribute='mtime') | last).path }}"
+        nas_copia: "{{ (copias_nas.files | sort(attribute='mtime') | last).path }}"
+
+    - name: Guardar los nombres de las copias
+      ansible.builtin.set_fact:
+        bd_nombre: "{{ bd_copia | basename }}"
+        nas_nombre: "{{ nas_copia | basename }}"
+
+    - name: Comprobar que los comprimidos no están dañados
+      ansible.builtin.command: "gzip -t {{ item }}"
+      loop:
+        - "{{ bd_copia }}"
+        - "{{ nas_copia }}"
+      changed_when: false
+
+    - name: Leer las filas que debe tener la tabla
+      ansible.builtin.slurp:
+        src: "{{ bd_copia }}.filas"
+      register: filas
+
+    - name: Guardar el recuento esperado
+      ansible.builtin.set_fact:
+        filas_esperadas: "{{ (filas.content | b64decode) | trim }}"
+
+    - name: Descargar las copias al equipo de control
+      ansible.builtin.fetch:
+        src: "{{ item }}"
+        dest: "{{ restaura_tmp }}/"
+        flat: true
+      loop:
+        - "{{ bd_copia }}"
+        - "{{ nas_copia }}"
+        - "{{ nas_copia }}.sha256"
+
+- name: Restaurar la base de datos
+  hosts: servidores_bd
+  become: true
+  gather_facts: false
+  vars:
+    restaura_tmp: /tmp/restauracion
+    bd_nombre: "{{ hostvars['backup'].bd_nombre }}"
+  tasks:
+    - name: Subir la copia a bd
+      ansible.builtin.copy:
+        src: "{{ restaura_tmp }}/{{ bd_nombre }}"
+        dest: "/tmp/{{ bd_nombre }}"
+        mode: "0600"
+
+    - name: Asegurar que la base de datos existe
+      community.mysql.mysql_db:
+        name: "{{ db_name }}"
+        state: present
+        login_unix_socket: /run/mysqld/mysqld.sock
+
+    - name: Importar la copia (recrea las tablas y sus datos)
+      ansible.builtin.shell: "set -o pipefail; zcat /tmp/{{ bd_nombre }} | mysql {{ db_name }}"
+      args:
+        executable: /bin/bash
+
+    - name: Contar las filas restauradas
+      ansible.builtin.command: "mysql -N -B {{ db_name }} -e 'SELECT COUNT(*) FROM {{ db_tabla }}'"
+      register: filas_bd
+      changed_when: false
+
+    - name: Comprobar que coinciden con la anotación de la copia
+      ansible.builtin.assert:
+        that: filas_bd.stdout | trim == hostvars['backup'].filas_esperadas
+        success_msg: "Base de datos restaurada: {{ filas_bd.stdout | trim }} filas"
+        fail_msg: "Esperadas {{ hostvars['backup'].filas_esperadas }}, obtenidas {{ filas_bd.stdout | trim }}"
+
+    - name: Borrar la copia temporal de bd
+      ansible.builtin.file:
+        path: "/tmp/{{ bd_nombre }}"
+        state: absent
+
+- name: Restaurar los ficheros del NAS
+  hosts: servidores_nas
+  become: true
+  gather_facts: false
+  vars:
+    restaura_tmp: /tmp/restauracion
+    nas_nombre: "{{ hostvars['backup'].nas_nombre }}"
+  tasks:
+    - name: Extraer la copia en la exportación (conserva los propietarios numéricos)
+      ansible.builtin.unarchive:
+        src: "{{ restaura_tmp }}/{{ nas_nombre }}"
+        dest: "{{ nfs_exportacion }}"
+        extra_opts: [--numeric-owner]
+
+    - name: Subir las huellas anotadas al hacer la copia
+      ansible.builtin.copy:
+        src: "{{ restaura_tmp }}/{{ nas_nombre }}.sha256"
+        dest: "/tmp/{{ nas_nombre }}.sha256"
+        mode: "0600"
+
+    - name: Comprobar las huellas de los ficheros restaurados
+      ansible.builtin.command: "sha256sum --quiet -c /tmp/{{ nas_nombre }}.sha256"
+      args:
+        chdir: "{{ nfs_exportacion }}"
+      changed_when: false
+
+    - name: Borrar las huellas temporales
+      ansible.builtin.file:
+        path: "/tmp/{{ nas_nombre }}.sha256"
+        state: absent
+
+- name: Limpiar los temporales del equipo de control
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Borrar las copias descargadas
+      ansible.builtin.file:
+        path: /tmp/restauracion
+        state: absent

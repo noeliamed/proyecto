@@ -6,7 +6,7 @@ sftp_grupo: sftpusers
 sftp_raiz: /srv/sftp
 sftp_usuarios:
   - nombre: cliente1
-    clave: ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAQVMl3zphzt9RlvupFuR8jOQ+gN8jJ2IjOzXJdzdyCG cliente1@debian
+    clave: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/claves/sftp_cliente1.pub') }}"
 
 nfs_servidor: "10.10.10.13"
 nfs_punto_montaje: "/srv/sftp/cliente1/subidas"

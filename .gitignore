@@ -10,6 +10,7 @@ crash.log
 ansible/inventario*
 ansible/hosts
 
+
 # Imágenes de disco y ficheros grandes
 *.qcow2
 *.img
@@ -19,3 +20,4 @@ ansible/hosts
 
 # Ansible
 *.retry
+ansible/claves/

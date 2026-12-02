@@ -1,3 +1,18 @@
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Carpeta de claves del equipo de control (no se sube a git)
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/claves"
+        state: directory
+        mode: "0700"
+
+    - name: Clave SSH del usuario SFTP (solo se genera si no existe)
+      ansible.builtin.command:
+        cmd: ssh-keygen -t ed25519 -N "" -C cliente1@escenario -f {{ playbook_dir }}/claves/sftp_cliente1
+        creates: "{{ playbook_dir }}/claves/sftp_cliente1"
+
 - hosts: all
   become: true
   gather_facts: false
